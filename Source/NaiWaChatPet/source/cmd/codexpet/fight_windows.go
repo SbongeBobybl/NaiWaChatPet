@@ -181,6 +181,9 @@ func (a *desktopHost) dropRival() {
 
 // endFight closes the arena and says how it went.
 func (a *desktopHost) endFight() {
+	a.userAudio.stop("fan")
+	a.userAudio.stop("roll")
+	a.userAudio.stop("power")
 	p := a.play
 	f := p.fight
 	if f == nil {

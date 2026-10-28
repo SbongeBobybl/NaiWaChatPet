@@ -113,3 +113,56 @@ func TestDeskBoxPipeCancel(t *testing.T) {
 		t.Fatal("cancel not propagated")
 	}
 }
+
+type cancelCarryHandler struct {
+	fakeHandler
+	entered chan struct{}
+	release chan struct{}
+	receipt chan Request
+}
+
+func (f *cancelCarryHandler) Carry(ctx context.Context, _ Request) error {
+	close(f.entered)
+	<-ctx.Done()
+	<-f.release // Keep the request registered while cancellation is handled.
+	return ctx.Err()
+}
+
+func (f *cancelCarryHandler) CompleteCarry(_ context.Context, r Request) error {
+	f.receipt <- r
+	close(f.release)
+	return nil
+}
+
+func TestCancelActiveCarryAlsoSendsNegativeReceipt(t *testing.T) {
+	f := &cancelCarryHandler{entered: make(chan struct{}), release: make(chan struct{}), receipt: make(chan Request, 1)}
+	_, d := fixture(t, f)
+	done := make(chan Response, 1)
+	go func() {
+		res, _ := exchange(d, Request{RequestID: "carry-1", Operation: "carry", Consent: true,
+			Carry: &CarryMove{SourcePath: `C:\fixture\a.txt`, DestinationName: "test"}})
+		done <- res
+	}()
+	select {
+	case <-f.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("carry did not start")
+	}
+	res, err := exchange(d, Request{RequestID: "cancel-1", Operation: "cancel", CancelRequestID: "carry-1"})
+	if err != nil || res.Status != "ok" {
+		t.Fatalf("cancel failed: %v %+v", err, res)
+	}
+	select {
+	case receipt := <-f.receipt:
+		if receipt.CarryRequestID != "carry-1" || receipt.Succeeded {
+			t.Fatal("wrong cancellation receipt")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing negative receipt")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("carry did not finish")
+	}
+}

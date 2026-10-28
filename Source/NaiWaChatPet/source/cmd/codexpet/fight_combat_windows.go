@@ -403,7 +403,7 @@ func (a *desktopHost) combatFeedback(e play.CombatEvent, now time.Duration) {
 			a.combatSound("hit")
 			if e.Skill == play.RollSkill {
 				p.spawn(effect{kind: "rollhit", x: x, y: y, born: now, size: size * 2})
-				a.combatSound("roll")
+
 			}
 		}
 	case "explosion":
@@ -414,8 +414,9 @@ func (a *desktopHost) combatFeedback(e play.CombatEvent, now time.Duration) {
 		if e.Amount > 0 {
 			p.spawn(effect{x: x, y: y, born: now, text: fmt.Sprintf("+%.1f", e.Amount)})
 		}
-		a.combatSound("power")
+
 	case "skill_start":
+		a.userSkillSound(e.Skill)
 		if e.Skill == play.DodgeSkill {
 			a.combatSound("dodge")
 		}

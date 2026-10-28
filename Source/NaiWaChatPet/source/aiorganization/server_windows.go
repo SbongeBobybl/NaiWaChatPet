@@ -35,6 +35,7 @@ type Server struct {
 	handler     Handler
 	mu          sync.Mutex
 	requests    map[string]context.CancelFunc
+	operations  map[string]string
 	connections map[net.Conn]bool
 	slots       chan struct{}
 	closed      bool
@@ -104,7 +105,7 @@ func Start(directory string, handler Handler) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{listener: l, sid: sid, sessionID: sessionID, handler: handler, requests: map[string]context.CancelFunc{}, connections: map[net.Conn]bool{}, slots: make(chan struct{}, 8), descriptor: Descriptor{Version, name, session, token, os.Getpid()}}
+	s := &Server{listener: l, sid: sid, sessionID: sessionID, handler: handler, requests: map[string]context.CancelFunc{}, operations: map[string]string{}, connections: map[net.Conn]bool{}, slots: make(chan struct{}, 8), descriptor: Descriptor{Version, name, session, token, os.Getpid()}}
 	body, err := json.Marshal(s.descriptor)
 	if err != nil {
 		l.Close()
@@ -226,10 +227,15 @@ func (s *Server) serve(c net.Conn) {
 	case "cancel":
 		s.mu.Lock()
 		cancel := s.requests[req.CancelRequestID]
+		operation := s.operations[req.CancelRequestID]
 		s.mu.Unlock()
 		if cancel != nil {
 			cancel()
-		} else if h, ok := s.handler.(CarryHandler); ok {
+		}
+		// Arrival can race cancellation while the carry request is still registered.
+		// A negative receipt also covers that transition; before arrival it is stale
+		// and the cancelled request context handles the cleanup instead.
+		if h, ok := s.handler.(CarryHandler); ok && (cancel == nil || operation == "carry") {
 			ctx, stop := context.WithTimeout(context.Background(), 12*time.Second)
 			_ = h.CompleteCarry(ctx, Request{CarryRequestID: req.CancelRequestID, Succeeded: false})
 			stop()
@@ -251,13 +257,19 @@ func (s *Server) serve(c net.Conn) {
 		busy := len(s.requests) > 0 || s.closed
 		if !busy {
 			s.requests[req.RequestID] = cancel
+			s.operations[req.RequestID] = req.Operation
 		}
 		s.mu.Unlock()
 		if busy {
 			res.Status = "busy"
 			break
 		}
-		defer func() { s.mu.Lock(); delete(s.requests, req.RequestID); s.mu.Unlock() }()
+		defer func() {
+			s.mu.Lock()
+			delete(s.requests, req.RequestID)
+			delete(s.operations, req.RequestID)
+			s.mu.Unlock()
+		}()
 		var result Result
 		var err error
 		if req.Operation == "carry" {

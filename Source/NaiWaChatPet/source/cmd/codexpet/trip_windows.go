@@ -449,6 +449,11 @@ func (a *desktopHost) finishTrip() {
 		f.sprite.close()
 	}
 	if t.external != nil {
+		a.play.carrySquash = 0
+		a.play.ctl.Halt()
+		if !t.external.success && a.emotions != nil {
+			a.emotions.InterruptAnimation("carry stopped")
+		}
 		if !t.external.arrived {
 			select {
 			case t.external.ready <- errors.Join(errors.New("carry did not arrive"), t.err):

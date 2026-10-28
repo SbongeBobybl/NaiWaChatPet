@@ -81,15 +81,40 @@ public sealed partial class ContentWidgetWindow
     // ── Button click handlers ──────────────────────────────────
 
     /// <summary>
-    /// The title-bar "+" adds a category box immediately. The create flyout it
-    /// used to open (新建分组框 / 新建文件映射) is gone: a second classification
-    /// entry point is redundant here, and the library is organized by the pet.
+    /// The title-bar "+" asks for the new category box name.
     /// </summary>
     private async void AddButton_Click(object sender,RoutedEventArgs e)
     {
         if (App.Current.WidgetManager is { } widgetManager)
         {
-            await widgetManager.CreateWidgetOfKindAsync(WidgetKind.File, "新建分组框");
+            var name = new TextBox
+            {
+                Header = "窗口名称",
+                Text = "新建分组框",
+                MaxLength = 80
+            };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = ContentWidgetShell.XamlRoot,
+                Title = "新建整理窗口",
+                Content = name,
+                PrimaryButtonText = "创建",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary
+            };
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                if (string.IsNullOrWhiteSpace(name.Text))
+                {
+                    args.Cancel = true;
+                    name.Description = "请输入窗口名称";
+                    name.Focus(FocusState.Programmatic);
+                }
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                await widgetManager.CreateWidgetOfKindAsync(WidgetKind.File, name.Text.Trim());
+            }
         }
     }
 
@@ -232,7 +257,15 @@ public sealed partial class ContentWidgetWindow
                 closeWidgetFlyoutHandoff?.Dispose();
             }
         };
-        // The retired per-widget command block (rename, 格子样式, 展开方式,
+        var rename = new MenuFlyoutItem
+        {
+            Text = "重命名",
+            Icon = new FontIcon { Glyph = "\uE8AC" }
+        };
+        rename.Click += (_,_) => DispatcherQueue.TryEnqueue(StartTitleRename);
+        flyout.Items.Add(rename);
+
+        // The retired per-widget command block (格子样式, 展开方式,
         // 格子锁定, 文件夹打开方式, 组合格子) is replaced by the two
         // appearance switches below. They write the same persisted settings
         // the organizer workbench writes, so every surface stays consistent.

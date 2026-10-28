@@ -138,7 +138,9 @@ func (a *desktopHost) stepExternalCarry() {
 			t.stage, t.since, t.moved = tripDrop, a.now(), false
 		} else {
 			t.pending = nil
-			a.play.carrying = []string{}
+			a.play.carrying = nil
+			a.play.carrySquash = 0
+			a.play.ctl.Halt()
 			t.stopping = true
 			t.err = errors.New("DeskBox 未提交此文件，原文件保持原位")
 			a.nextLeg(a.now())
@@ -154,9 +156,11 @@ func (a *desktopHost) stepExternalCarry() {
 			a.finishTrip()
 			return
 		}
-		if (!t.external.arrived && t.external.ctx.Err() != nil) || (t.stage == tripAwaitReceipt && a.now()-t.since > 15*time.Minute) {
+		if t.stage != tripStow && ((!t.external.arrived && t.external.ctx.Err() != nil) || (t.stage == tripAwaitReceipt && a.now()-t.since > 15*time.Minute)) {
 			t.pending = nil
-			a.play.carrying = []string{}
+			a.play.carrying = nil
+			a.play.carrySquash = 0
+			a.play.ctl.Halt()
 			t.stopping = true
 			t.err = errors.New("搬运已取消，尚未收到文件提交回执")
 			a.nextLeg(a.now())

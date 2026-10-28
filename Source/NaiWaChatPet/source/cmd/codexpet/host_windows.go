@@ -171,9 +171,10 @@ type renderKey struct {
 	motion       uint64
 }
 type desktopHost struct {
-	play    *playState
-	tidying *tidyJob
-	trip    *tidyTrip
+	userAudio userAudioPlayer
+	play      *playState
+	tidying   *tidyJob
+	trip      *tidyTrip
 	// jolt shakes the window sideways while a blow holds time still.
 	jolt                                            int
 	lastReportedEmotionClip                         string
@@ -509,6 +510,7 @@ drained:
 	a.stepOrganizer()
 	a.stepTrip(now)
 	a.syncEmotions(now)
+	a.syncLaughAudio(a.assets.Engine.Snapshot().State)
 	if a.play != nil && a.play.gamePanel != nil {
 		a.play.gamePanel.refresh()
 	}
@@ -1076,6 +1078,7 @@ func windowProc(hwnd, msg, wParam, lParam uintptr) (result uintptr) {
 		}
 		return 0
 	case wmDestroy:
+		a.userAudio.stop("")
 		if a.timerReady {
 			if r, e := call(killTimer, hwnd, 1); r == 0 {
 				a.terminalError = errors.Join(a.terminalError, failure("KillTimer", e))

@@ -6,6 +6,21 @@ namespace DeskBox.Tests;
 public sealed class NaiWaOrganizationTests
 {
     [Fact]
+    public void FindsLivePetDescriptorAcrossVersionDirectories()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "DeskBox.AgentDiscovery", Guid.NewGuid().ToString("N"));
+        string preferred = Path.Combine(root, "versions", "2.0.1", "deskbox-agent", "agent.json");
+        string other = Path.Combine(root, "versions", "2.1.0", "deskbox-agent", "agent.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(other)!);
+        File.WriteAllText(other, "{}");
+        try
+        {
+            Assert.Equal(new[] { preferred, other }, AiOrganizeClient.CandidateDescriptorPaths(preferred));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void ReferenceCandidatesIncludeFoldersLargeAndPublicWithoutEnablingSystemMoves()
     {
         var reasons = new[] { DesktopOrganizationExclusionReason.Folder, DesktopOrganizationExclusionReason.SlowItem,

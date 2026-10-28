@@ -25,8 +25,13 @@ public sealed partial class AiOrganizeClient : IAiOrganizeClient
 {
     private const int MaxMessage = 64 * 1024;
     private readonly string _descriptorPath;
-    public AiOrganizeClient(string? descriptorPath = null) => _descriptorPath = descriptorPath ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),        "NaiWaChatPet","versions","2.1.0","deskbox-agent","agent.json");
+    private readonly bool _explicitDescriptor;
+    public AiOrganizeClient(string? descriptorPath = null)
+    {
+        _explicitDescriptor = descriptorPath is not null;
+        _descriptorPath = descriptorPath ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NaiWaChatPet", "versions", "2.1.0", "deskbox-agent", "agent.json");
+    }
 
     public Task<AiAgentResponse> HealthAsync(CancellationToken cancellationToken) =>
         SendAsync("health",false,null,null,null,cancellationToken);
@@ -107,10 +112,52 @@ public sealed partial class AiOrganizeClient : IAiOrganizeClient
 
     private async Task<AiAgentResponse> SendAsync(string operation,bool consent,AiOrganizeItem[]? items,        AiOrganizeCategory[]? categories,string? instruction,CancellationToken cancellationToken,        AiCarryMove? carry = null,string? carryRequestId = null,bool succeeded = false,bool proposeCategories = false)
     {
+        if (_explicitDescriptor)
+            return await SendToPathAsync(_descriptorPath,operation,consent,items,categories,instruction,cancellationToken,carry,carryRequestId,succeeded,proposeCategories);
+
+        // A previous organizer process can outlive the pet version that started it.
+        // Probe before sending a mutating request: a failed carry must never be replayed.
+        foreach (string path in CandidateDescriptorPaths(_descriptorPath))
+        {
+            AiAgentResponse health;
+            try
+            {
+                health = await SendToPathAsync(path,"health",false,null,null,null,cancellationToken);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.ComponentModel.Win32Exception or JsonException or TimeoutException)
+            {
+                continue;
+            }
+            if (health.Status != "ok") continue;
+            if (operation == "health") return health;
+            return await SendToPathAsync(path,operation,consent,items,categories,instruction,cancellationToken,carry,carryRequestId,succeeded,proposeCategories);
+        }
+        throw new IOException("奶蛙未连接，请先启动奶蛙后重试。");
+    }
+
+    internal static IEnumerable<string> CandidateDescriptorPaths(string preferredDescriptor)
+    {
+        yield return preferredDescriptor;
+        string? versions = Directory.GetParent(Directory.GetParent(preferredDescriptor)!.FullName)?.Parent?.FullName;
+        if (versions is null || !Directory.Exists(versions)) yield break;
+        string[] directories;
+        try { directories = Directory.GetDirectories(versions); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { yield break; }
+        foreach (string directory in directories.OrderByDescending(Path.GetFileName,StringComparer.OrdinalIgnoreCase))
+        {
+            string candidate = Path.Combine(directory,"deskbox-agent","agent.json");
+            if (!string.Equals(candidate,preferredDescriptor,StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
+                yield return candidate;
+        }
+    }
+
+    private async Task<AiAgentResponse> SendToPathAsync(string path,string operation,bool consent,AiOrganizeItem[]? items,        AiOrganizeCategory[]? categories,string? instruction,CancellationToken cancellationToken,        AiCarryMove? carry = null,string? carryRequestId = null,bool succeeded = false,bool proposeCategories = false)
+    {
         cancellationToken.ThrowIfCancellationRequested();
-        var file = new FileInfo(_descriptorPath);
+        var file = new FileInfo(path);
         if (!file.Exists || file.Length > 4096) throw new IOException("奶蛙尚未连接。");
-        var descriptor = JsonSerializer.Deserialize(await File.ReadAllBytesAsync(_descriptorPath,cancellationToken),            AiOrganizationJsonContext.Default.AiAgentDescriptor) ?? throw new InvalidDataException("无效的代理描述。");
+        var descriptor = JsonSerializer.Deserialize(await File.ReadAllBytesAsync(path,cancellationToken),            AiOrganizationJsonContext.Default.AiAgentDescriptor) ?? throw new InvalidDataException("无效的代理描述。");
         if (descriptor.SchemaVersion != 1 || !descriptor.PipeName.StartsWith("NaiWa.DeskBox.v1.",StringComparison.Ordinal)
             || descriptor.PipeName.Length > 100 || descriptor.PipeName.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '.')
             || descriptor.Session.Length != 64 || descriptor.Token.Length != 64 || descriptor.Pid <= 0)
